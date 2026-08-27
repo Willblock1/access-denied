@@ -19,8 +19,17 @@ import OpenAI from 'openai';
 import { Agent, setDefaultOpenAIClient, setTracingDisabled } from '@openai/agents';
 import type { Tool } from '@openai/agents';
 import { loggedTool as tool } from './tools/logged-tool.js';
+import * as mlflow from 'mlflow-tracing';
 import { z } from 'zod';
 import type { AppDb } from '../db/index.js';
+import { callGenieSpace } from './tools/genie.js';
+import {
+  findAtriskPatient,
+  rankInterventions,
+  searchProviders,
+  recordCareAction,
+} from '../db/queries/carecoordination.js';
+import { getExecutionContext } from '@databricks/appkit';
 export type { ToolProgressEvent } from './tools/types.js';
 
 export type ModelErrorDetail = {
@@ -43,21 +52,28 @@ export type AgentContext = {
 };
 
 export function makeTools(ctx: AgentContext): Tool[] {
+  const genieSpaceId = process.env.GENIE_SPACE_ID ?? '';
   return [
     tool({
       name: 'ask_data',
       description:
-        'Investigate at-risk patients, conditions, intervention outcomes, and care gaps using Databricks MAS. Use to understand "why".',
+        'Investigate at-risk patients, conditions, intervention outcomes, and care gaps over the governed lakehouse via the Databricks AI/BI Genie space. Use to understand "why" a patient is at risk.',
       parameters: z.object({
         query: z.string().describe('The investigative question'),
       }),
-      execute: async (_args) => {
-        if (!ctx.masEndpointName) {
-          return { error: 'MAS endpoint not configured' };
-        }
-        // TODO: implement askMasTool delegation
-        return { answer: 'Not implemented yet' };
-      },
+      execute: async ({ query }) =>
+        mlflow.withSpan(
+          async () => {
+            if (!genieSpaceId) {
+              return {
+                error:
+                  'No data backend configured — set GENIE_SPACE_ID (or MAS_ENDPOINT_NAME) so ask_data can investigate.',
+              };
+            }
+            return callGenieSpace(ctx, genieSpaceId, query);
+          },
+          { name: 'ask_data', spanType: mlflow.SpanType.TOOL, inputs: { query } },
+        ),
     }),
 
     tool({
@@ -70,23 +86,40 @@ export function makeTools(ctx: AgentContext): Tool[] {
           .nullable()
           .describe('Patient ID (e.g. "PT-0000214"), or null for worst at-risk'),
       }),
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      execute: async (_args) => {
-        return { found: false, note: 'Not implemented — see APP_WORKSHOP.md Layer 2a' };
-      },
+      execute: async ({ patientId }) =>
+        mlflow.withSpan(
+          async () => {
+            const p = await findAtriskPatient(ctx.db, patientId ?? null);
+            return p ?? { found: false };
+          },
+          {
+            name: 'find_atrisk_patient',
+            spanType: mlflow.SpanType.TOOL,
+            inputs: { patientId },
+          },
+        ),
     }),
 
     tool({
       name: 'search_providers',
       description:
-        'Search for providers via Lakebase Search. Used for home-health referrals.',
+        'Search the provider directory (Lakebase full-text search over name + description). Used for home-health referrals.',
       parameters: z.object({
-        query: z.string().describe('Search query (e.g. "home health services for heart failure")'),
+        query: z
+          .string()
+          .describe('Search query (e.g. "home health services for heart failure")'),
       }),
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      execute: async (_args) => {
-        return { found: false, note: 'Not implemented — see APP_WORKSHOP.md Layer 2b' };
-      },
+      execute: async ({ query }) =>
+        mlflow.withSpan(
+          async () => {
+            const candidates = await searchProviders(ctx.db, query);
+            if (candidates.length === 0) {
+              return { found: false, note: 'No providers match that criteria.' };
+            }
+            return { found: true, candidates };
+          },
+          { name: 'search_providers', spanType: mlflow.SpanType.TOOL, inputs: { query } },
+        ),
     }),
 
     tool({
@@ -96,10 +129,24 @@ export function makeTools(ctx: AgentContext): Tool[] {
       parameters: z.object({
         patientId: z.string().describe('Patient ID'),
       }),
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      execute: async (_args) => {
-        return { scored: false, note: 'Not implemented — see APP_WORKSHOP.md Layer 2c' };
-      },
+      execute: async ({ patientId }) =>
+        mlflow.withSpan(
+          async () => {
+            const r = await rankInterventions(ctx.db, patientId);
+            if (!r) {
+              return {
+                scored: false,
+                note: 'No intervention recommendation yet for this patient.',
+              };
+            }
+            return r;
+          },
+          {
+            name: 'rank_interventions',
+            spanType: mlflow.SpanType.TOOL,
+            inputs: { patientId },
+          },
+        ),
     }),
 
     tool({
@@ -115,25 +162,40 @@ export function makeTools(ctx: AgentContext): Tool[] {
         draftedNote: z.string().describe('Care note/rationale'),
         predictedRiskReduction: z.number().describe('Predicted risk reduction (0–1)'),
       }),
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      execute: async (_args) => {
-        return {
-          recorded: false,
-          note: 'Not implemented — see APP_WORKSHOP.md Layer 3',
-        };
-      },
+      execute: async (args) =>
+        mlflow.withSpan(
+          async () => {
+            const { actionId } = await recordCareAction(ctx.db, {
+              patientId: args.patientId,
+              interventionType: args.interventionType,
+              providerId: args.providerId ?? null,
+              draftedNote: args.draftedNote,
+              predictedRiskReduction: args.predictedRiskReduction,
+              userEmail: ctx.userEmail,
+            });
+            return {
+              recorded: true,
+              actionId,
+              patientId: args.patientId,
+              interventionType: args.interventionType,
+            };
+          },
+          { name: 'execute_care_action', spanType: mlflow.SpanType.TOOL },
+        ),
     }),
   ];
 }
 
 export function buildAgent(
   tools: Tool[],
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  _config: { mlflowExperimentPath: string },
+  config: { mlflowExperimentPath: string; model: string },
 ): Agent {
   return new Agent({
     name: 'Cedar Care Coordinator',
-    model: 'gpt-4o',
+    // The Databricks serving-endpoint name (e.g. databricks-gpt-5-4). The SDK
+    // sends this as the `model` in the Responses API body; the base URL is set
+    // in configureAgentsSdk(). Fall back to the GPT-5 baseline if unset.
+    model: config.model || 'databricks-gpt-5-4',
     tools,
     instructions: `You are a care-coordination assistant for Cedar Health, supporting Dr. Alicia Wren, VP Population Health.
 Your mission: discover at-risk patients, rank the best intervention, and execute with human approval.
@@ -169,14 +231,33 @@ Professional, evidence-based, collaborative.`,
 
 export function configureAgentsSdk(
   databricksHost: string,
-  model: string,
+  _model: string,
+  _req: Request,
 ): void {
-  const baseURL = `${databricksHost}/serving-endpoints/${model}/invocations`;
+  // Databricks exposes the OpenAI-compatible Responses API at
+  // `${host}/serving-endpoints/responses` (the SDK appends `/responses` to the
+  // base URL and puts the endpoint name in the `model` body field). The old
+  // `/serving-endpoints/${model}/invocations` path is the raw chat-completions
+  // invocation and 400s / 401s for the Responses SDK.
+  const baseURL = `${databricksHost}/serving-endpoints`;
 
   const openaiClient = new OpenAI({
     baseURL,
-    apiKey: 'unused',
-    defaultHeaders: {},
+    apiKey: 'unused', // real auth is injected per-request in the fetch hook below
+    // Authenticate as the APP SERVICE PRINCIPAL (m2m, all-apis), NOT the
+    // per-user OBO token. The OBO token is gated by per-scope user consent
+    // (model-serving); after a scope change the user must re-consent, and a
+    // stale cached consent yields "403 Invalid scope, required scopes:
+    // model-serving". The SP token isn't scope-limited that way, so the model
+    // call works reliably. getExecutionContext().client resolves the app's SP
+    // creds from env (DATABRICKS_CLIENT_ID/SECRET) in deploy.
+    fetch: (async (url: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers as HeadersInit | undefined);
+      headers.delete('authorization');
+      const { client } = getExecutionContext();
+      await client.config.authenticate(headers);
+      return fetch(url, { ...init, headers });
+    }) as unknown as typeof fetch,
   });
 
   setDefaultOpenAIClient(openaiClient);

@@ -30,8 +30,21 @@
 import { loggedTool as tool } from './logged-tool.js';
 import * as mlflow from 'mlflow-tracing';
 import { z } from 'zod';
-import { authHeaders } from '../../lib/auth.js';
+import { getExecutionContext } from '@databricks/appkit';
 import type { DataCallResult, DataToolContext, ToolProgressEvent } from './types.js';
+
+/**
+ * Authenticate Genie REST calls as the app service principal (m2m), not the
+ * per-user OBO token. The OBO token is gated by per-scope user consent (genie);
+ * a stale consent 403s. The SP token isn't scope-limited that way. (Requires
+ * the app SP to have access to the Genie space.)
+ */
+async function spHeaders(): Promise<Headers> {
+  const h = new Headers();
+  const { client } = getExecutionContext();
+  await client.config.authenticate(h);
+  return h;
+}
 
 /**
  * Low-level helper: call Genie REST and return the synthesized answer.
@@ -47,7 +60,7 @@ export async function callGenieSpace(
     try { ctx.onToolProgress?.(ev); } catch { /* never let progress fail the tool */ }
   }
 
-  const headers = await authHeaders(ctx.req);
+  const headers = await spHeaders();
   headers.set('Content-Type', 'application/json');
 
   // Start a Genie conversation. 2-min cap on the kickoff call — it's a
@@ -92,7 +105,7 @@ export async function callGenieSpace(
   let answer = '';
   for (let attempts = 0; attempts < POLL_MAX_ATTEMPTS; attempts++) {
     await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-    const pollHeaders = await authHeaders(ctx.req);
+    const pollHeaders = await spHeaders();
     pollHeaders.set('Content-Type', 'application/json');
     const pollResp = await fetch(pollUrl, {
       method: 'GET',

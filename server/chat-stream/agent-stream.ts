@@ -169,9 +169,10 @@ export async function streamAgentTurn(args: {
         }
       },
     };
-    configureAgentsSdk(ctx.databricksHost, ctx.model);
+    configureAgentsSdk(ctx.databricksHost, ctx.model, ctx.req);
     const agent = buildAgent(makeTools(ctx), {
       mlflowExperimentPath: process.env.AGENT_MLFLOW_EXPERIMENT_PATH ?? '',
+      model: ctx.model,
     });
 
     // Normalize history for the Responses API: user messages accept a plain

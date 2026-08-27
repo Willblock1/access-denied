@@ -646,10 +646,22 @@ void (async () => {
       console.warn('[boot] could not resolve MLflow exporter auth from the app client — trace upload may fail:', (e as Error).message);
     }
 
+    // When the app is authenticated via env oauth-m2m (deployed: Databricks
+    // Apps injects DATABRICKS_CLIENT_ID/SECRET/HOST), passing an explicit
+    // databricksToken makes mlflow's bundled SDK see BOTH oauth (env) and a
+    // pat (the token) and throw "more than one authorization method
+    // configured: oauth and pat" on every export. In that case let init use
+    // the env creds directly; only pass host/token when there's no env oauth
+    // (e.g. local preview with a project token / PAT profile).
+    const hasEnvOauth = !!(
+      process.env.DATABRICKS_CLIENT_ID && process.env.DATABRICKS_CLIENT_SECRET
+    );
     mlflow.init({
       trackingUri: 'databricks',
       experimentId: agentExperimentId,
-      ...(mlflowHost && mlflowToken ? { host: mlflowHost, databricksToken: mlflowToken } : {}),
+      ...(!hasEnvOauth && mlflowHost && mlflowToken
+        ? { host: mlflowHost, databricksToken: mlflowToken }
+        : {}),
     });
     console.log(`[boot +${ms()}] MLflow tracing active`);
 
