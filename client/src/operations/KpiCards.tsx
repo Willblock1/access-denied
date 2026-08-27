@@ -1,97 +1,72 @@
 /**
- * Three KPI cards at the top of the Operations page: pending / approved /
- * escalated with counts + $ totals. Drives the "live update" demo moment —
- * click a decision and the numbers tick. When the agent's bulk write fires
- * `dataMutated`, each card's `count` is compared to the previous value and
- * only the cards that *moved* pulse a primary ring (see usePulseOnChange).
+ * KPI tiles for the care-coordination queue: at-risk patients, open care gaps,
+ * readmission exposure $, and care actions taken.
  */
-import { AlertTriangle, CheckCircle2, PackageOpen } from 'lucide-react';
+import { AlertTriangle, ClipboardList, DollarSign, CheckCircle2 } from 'lucide-react';
+import type { ReturnsSummary } from '@/shared/types';
 import { usePulseOnChange } from '@/lib/usePulseOnChange';
-import type { ReturnsSummary, ReturnStatus } from '@/shared/types';
 
-export function KpiCards({ summary }: { summary: ReturnsSummary[] }) {
-  const byStatus = new Map<ReturnStatus, ReturnsSummary>();
-  for (const s of summary) byStatus.set(s.status, s);
-  const pending = byStatus.get('pending');
-  const approved = byStatus.get('approved');
-  const escalated = byStatus.get('escalated');
-  return (
-    <div className="grid grid-cols-3 gap-2 sm:gap-4">
-      <Card
-        label="Pending"
-        count={pending?.n ?? 0}
-        value={pending?.total_usd ?? '0'}
-        icon={<PackageOpen className="size-4" />}
-        tone="neutral"
-      />
-      <Card
-        label="Approved"
-        count={approved?.n ?? 0}
-        value={approved?.total_usd ?? '0'}
-        icon={<CheckCircle2 className="size-4" />}
-        tone="success"
-      />
-      <Card
-        label="Escalated to QA"
-        count={escalated?.n ?? 0}
-        value={escalated?.total_usd ?? '0'}
-        icon={<AlertTriangle className="size-4" />}
-        tone="danger"
-      />
-    </div>
-  );
-}
+const compactUsd = (n: number) =>
+  '$' + Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 });
 
-function Card({
+function Tile({
   label,
-  count,
   value,
   icon,
   tone,
 }: {
   label: string;
-  count: number;
-  value: string;
+  value: string | number;
   icon: React.ReactNode;
-  tone: 'neutral' | 'success' | 'danger';
+  tone?: 'danger' | 'default';
 }) {
-  const pulse = usePulseOnChange(count);
-  const toneClass =
-    tone === 'success'
-      ? 'text-[var(--success-subtle-foreground)]'
-      : tone === 'danger'
-        ? 'text-destructive'
-        : 'text-foreground';
-  // On phone the $ value stacks BELOW the count (3 cards in a row at 375px
-  // can't fit both inline). On sm+ they sit on one baseline like before.
-  // Phone $ uses a "compact" abbreviation ($674.9K) to keep the line short.
-  const valueNum = Number(value);
-  const compactDollar = new Intl.NumberFormat(undefined, {
-    notation: 'compact',
-    maximumFractionDigits: 1,
-  }).format(valueNum);
-  const fullDollar = valueNum.toLocaleString(undefined, {
-    maximumFractionDigits: 0,
-  });
+  const pulse = usePulseOnChange(String(value));
   return (
     <div
-      className={`rounded-xl border border-border bg-card p-3 sm:p-5 transition-shadow ${
-        pulse ? 'animate-pulse-ring' : ''
+      className={`rounded-xl border border-border bg-card px-4 py-3 ${
+        pulse ? 'animate-pulse-row' : ''
       }`}
     >
-      <div className="flex items-center gap-1.5 sm:gap-2 text-[10px] sm:text-xs font-semibold uppercase tracking-[0.12em] sm:tracking-[0.15em] text-muted-foreground">
-        <span className={toneClass}>{icon}</span>
-        <span className="truncate">{label}</span>
+      <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+        <span
+          className={
+            tone === 'danger' ? 'text-[var(--severity-danger)]' : 'text-muted-foreground'
+          }
+        >
+          {icon}
+        </span>
+        {label}
       </div>
-      <div className="mt-1.5 sm:mt-2 flex flex-col sm:flex-row sm:items-baseline gap-0 sm:gap-2">
-        <div className="display text-2xl sm:text-3xl font-semibold text-foreground">
-          {count.toLocaleString()}
-        </div>
-        <div className="text-xs sm:text-sm text-muted-foreground">
-          <span className="sm:hidden">${compactDollar}</span>
-          <span className="hidden sm:inline">· ${fullDollar}</span>
-        </div>
-      </div>
+      <div className="mt-1 display text-2xl font-semibold tabular-nums">{value}</div>
+    </div>
+  );
+}
+
+export function KpiCards({ summary }: { summary: ReturnsSummary | null }) {
+  const s = summary ?? { atRiskCount: 0, openGaps: 0, exposureUsd: 0, actionsTaken: 0 };
+  return (
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <Tile
+        label="At-risk patients"
+        value={s.atRiskCount.toLocaleString()}
+        icon={<AlertTriangle className="size-3.5" />}
+        tone="danger"
+      />
+      <Tile
+        label="Open care gaps"
+        value={s.openGaps.toLocaleString()}
+        icon={<ClipboardList className="size-3.5" />}
+      />
+      <Tile
+        label="Readmission exposure"
+        value={compactUsd(s.exposureUsd)}
+        icon={<DollarSign className="size-3.5" />}
+      />
+      <Tile
+        label="Care actions taken"
+        value={s.actionsTaken.toLocaleString()}
+        icon={<CheckCircle2 className="size-3.5" />}
+      />
     </div>
   );
 }

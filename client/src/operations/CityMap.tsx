@@ -142,7 +142,7 @@ export function CityMap({ status, lot }: Props) {
         <div className="flex items-center gap-2 min-w-0">
           <Globe2 className="size-4 text-muted-foreground shrink-0" />
           <h3 className="text-sm font-semibold truncate">
-            Affected customers by city
+            At-risk patients by metro
           </h3>
         </div>
         <div className="text-xs text-muted-foreground shrink-0">
@@ -153,7 +153,7 @@ export function CityMap({ status, lot }: Props) {
       <div className="h-[280px] sm:h-[340px] relative">
         {cities.length === 0 ? (
           <div className="h-full flex items-center justify-center text-sm text-muted-foreground">
-            No affected customers in the current scope.
+            No at-risk patients in the current scope.
           </div>
         ) : (
           <MapContainer
@@ -227,14 +227,14 @@ function CityBubble({ city }: { city: CityBucket }) {
             {city.city}
             <span className="text-muted-foreground"> · {city.country}</span>
           </div>
-          <div>{city.total} affected customers</div>
-          <div>{premiumPct}% premium</div>
+          <div>{city.total} at-risk patients</div>
+          <div>{premiumPct}% critical</div>
           <div>
             $
             {city.refund_usd.toLocaleString(undefined, {
               maximumFractionDigits: 0,
             })}{' '}
-            refund
+            exposure
           </div>
         </div>
       </Tooltip>
