@@ -38,9 +38,27 @@ env:
   # /PGPORT/PGSSLMODE are auto-injected by the platform).
   - name: DATABRICKS_WAREHOUSE_ID
     valueFrom: sql-warehouse
-  - name: LAKEBASE_ENDPOINT
-    valueFrom: postgres
   # Mirror DATABRICKS_WAREHOUSE_ID into WAREHOUSE_ID for config/app.json
   # placeholder resolution.
   - name: WAREHOUSE_ID
     valueFrom: sql-warehouse
+
+  # ── Plain values (normally written by finalize_app.sh; set directly here) ──
+  # The postgres binding auto-injects PGHOST/PGPORT/PGUSER/PGDATABASE/PGSSLMODE,
+  # but NOT the endpoint resource path the app needs to mint DB credentials —
+  # so set LAKEBASE_ENDPOINT explicitly to the cedar project's primary endpoint.
+  - name: LAKEBASE_ENDPOINT
+    value: "projects/cedar/branches/production/endpoints/primary"
+  - name: LAKEBASE_PROJECT_ID
+    value: "cedar"
+  # Delta source for the boot-time Lakebase mirror + analytics queries.
+  - name: DEMO_CATALOG
+    value: "serverless_sandbox_acs_denied_catalog"
+  - name: DEMO_SCHEMA
+    value: "cedar"
+  # Agent data tool → Cedar Population Health Genie space.
+  - name: GENIE_SPACE_ID
+    value: "01f1a23de91a124580cb35fe86c60045"
+  # Embedded AI/BI dashboard (/dashboard route + platform tile).
+  - name: DASHBOARD_ID
+    value: "01f1a23e7c9e1f6f8cc6cd7901d2f1a0"
